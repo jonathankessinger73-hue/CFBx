@@ -62,6 +62,12 @@ export function createApp({ store, verifyToken, allowedOrigins = [], web, canoni
 
   app.get("/health", (req, res) => res.json({ ok: true }));
 
+  // When prices last updated from CFBD, and whether that run was clean.
+  app.get("/status", async (req, res) => {
+    const last = await store.getSyncStatus().catch(() => null); // e.g. before migration 020
+    res.set("Cache-Control", "no-store").json({ ok: true, sync: last });
+  });
+
   // ---- public ------------------------------------------------------------
 
   app.get("/teams", async (req, res) => {

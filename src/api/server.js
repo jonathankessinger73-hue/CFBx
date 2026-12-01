@@ -67,3 +67,20 @@ if (process.env.LIVE_GAMES === "true") {
     console.error(`live games not started: ${err.message}`);
   }
 }
+
+// The daily CFBD sync (results, lines, polls, recruiting) on the server's own
+// schedule (src/jobs/schedule.js). On whenever CFBD_API_KEY is set; set
+// AUTO_SYNC=false to turn it off. GitHub Actions' "CFBD sync" can still run it
+// by hand; a lock in the database keeps the two from overlapping.
+if (process.env.CFBD_API_KEY && process.env.AUTO_SYNC !== "false") {
+  try {
+    const { startSchedule, currentSeason } = await import("../jobs/schedule.js");
+    const { runDaily } = await import("../jobs/runDaily.js");
+    const { createCfbdClient } = await import("../cfbd/client.js");
+    const cfbd = createCfbdClient();
+    startSchedule({ run: () => runDaily({ pool: store.pool, cfbd, season: currentSeason(), trigger: "schedule" }) });
+    console.log("scheduled CFBD sync on");
+  } catch (err) {
+    console.error(`scheduled sync not started: ${err.message}`);
+  }
+}

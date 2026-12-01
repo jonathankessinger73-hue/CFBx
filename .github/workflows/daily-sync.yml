@@ -1,21 +1,11 @@
 name: CFBD sync
 
 # Pulls results and newly posted lines from CollegeFootballData and moves
-# prices. Once a day year-round, plus extra runs on game nights so results
-# land the same evening. Times are UTC (ET = UTC-4 during the season).
+# prices. The API server on Render runs this on its own schedule
+# (src/jobs/schedule.js), which is far more punctual than GitHub's cron was.
+# This workflow is the manual "run it now" button: Actions -> CFBD sync ->
+# Run workflow. A lock in the database stops it overlapping the server's run.
 on:
-  schedule:
-    - cron: "0 10 * * *"   # daily, 6am ET
-    - cron: "30 4 * * 5,6" # Thu + Fri nights, 12:30am ET
-    - cron: "0 13,14,15 * * 6" # Sat 9, 10, 11am ET: late line moves land before noon kickoffs
-    - cron: "0 21 * * 6"   # Sat, 5pm ET (early games)
-    - cron: "0 1 * * 0"    # Sat, 9pm ET (afternoon games)
-    - cron: "30 5 * * 0"   # Sat night, 1:30am ET (late games)
-    # CFP rankings (Nov-Dec, ET = UTC-5): Tue + Wed nights at 10:30pm and
-    # 12:30am ET so a new release moves prices that night, and Sunday
-    # afternoons in December for the final rankings / Playoff selection.
-    - cron: "30 3,5 * 11,12 3,4"
-    - cron: "0 18,20 * 12 0"
   workflow_dispatch:
     inputs:
       dry_run:

@@ -72,6 +72,22 @@ export function createStore(pool) {
     },
 
     // Current season and the latest week with a completed game (0 if none).
+    // The last finished daily sync, and the last clean one.
+    async getSyncStatus() {
+      const { rows } = await pool.query(
+        `select distinct on (ok) trigger, started_at, finished_at, ok, summary->>'text' as summary,
+                case when ok then null else error end as error
+           from job_runs
+          where name = 'daily' and finished_at is not null
+          order by ok, finished_at desc`
+      );
+      const pick = (ok) => rows.find((r) => r.ok === ok) || null;
+      const lastOk = pick(true);
+      const lastFailed = pick(false);
+      const last = [lastOk, lastFailed].filter(Boolean).sort((a, b) => b.finished_at - a.finished_at)[0] || null;
+      return { last, last_ok: lastOk };
+    },
+
     async getMarketClock() {
       const { rows } = await pool.query(
         `with s as (select coalesce(max(season), extract(year from now())::int) as season from schedule)

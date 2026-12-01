@@ -448,3 +448,70 @@ test("the news script posts a manual move, and validates its input", { skip }, a
   assert.ok(Math.abs((await fundamental("TCU")) - before * 0.95) < 0.0002);
   assert.deepEqual((await moves("news")).map((m) => [m.team_id, m.pct_change, m.summary]), [["TCU", -5, "Head coach leaves"]]);
 });
+
+test("a conference-title rematch is its own game: the earlier meeting's line and result never land on it", { skip }, async () => {
+  // Nov 2026: SDSU won at BSU in week 12, then the two met again in the
+  // Mountain West title game in week 14. The pair fallback matched the
+  // finished week-12 game to the new title-game row, and every sync after
+  // that crashed on the duplicate CFBD id.
+  const week12 = { id: 1201, season: 2026, week: 12, completed: true, homeTeam: "Boise State", awayTeam: "San Diego State",
+    homePoints: 20, awayPoints: 22 };
+  const title = { id: 1401, season: 2026, week: 14, completed: false, homeTeam: "Boise State", awayTeam: "San Diego State",
+    homeConference: "Mountain West", awayConference: "Mountain West", notes: "Mountain West Championship", startDate: "2026-12-05T20:00:00.000Z" };
+  const lines = [
+    { id: 1201, week: 12, homeTeam: "Boise State", awayTeam: "San Diego State", lines: [{ spread: -16.5 }] },
+    { id: 1401, week: 14, homeTeam: "Boise State", awayTeam: "San Diego State", lines: [{ spread: -3.5 }] },
+  ];
+  const quiet = () => {};
+  const first = await syncSeason({ pool, cfbd: { lines: async () => [lines[0]], games: async () => [week12] }, season: 2026, log: quiet, random: () => 0.5 });
+  assert.equal(first.gamesApplied, 1);
+
+  const logs = [];
+  const cfbd = { lines: async () => lines, games: async () => [week12, title] };
+  const second = await syncSeason({ pool, cfbd, season: 2026, log: (m) => logs.push(m), random: () => 0.5 });
+  assert.deepEqual(second.errors, []);
+  assert.equal(second.gamesAdded, 1);
+  assert.equal(second.gamesApplied, 0, "the week-12 result isn't applied again, to the title game or anywhere");
+  assert.equal(second.lineMoves, 0, "the week-12 line doesn't move the title game");
+  const titleRow = async () =>
+    (await pool.query("select week, line, completed, home_score, away_score from schedule where cfbd_game_id = 1401")).rows[0];
+  assert.deepEqual(await titleRow(), { week: 14, line: -3.5, completed: false, home_score: null, away_score: null });
+
+  // Running again changes nothing (no back-and-forth line moves).
+  const third = await syncSeason({ pool, cfbd, season: 2026, log: quiet, random: () => 0.5 });
+  assert.deepEqual([third.gamesAdded, third.gamesApplied, third.lineMoves, third.errors.length], [0, 0, 0, 0]);
+
+  // The title game itself is applied when it's played.
+  const played = { ...title, completed: true, homePoints: 27, awayPoints: 24 };
+  const fourth = await syncSeason({ pool, cfbd: { lines: async () => lines, games: async () => [week12, played] }, season: 2026, log: quiet, random: () => 0.5 });
+  assert.equal(fourth.gamesApplied, 1);
+  assert.deepEqual(await titleRow(), { week: 14, line: -3.5, completed: true, home_score: 27, away_score: 24 });
+  const { rows: w12 } = await pool.query("select home_score, away_score from schedule where cfbd_game_id = 1201");
+  assert.deepEqual(w12, [{ home_score: 20, away_score: 22 }]);
+});
+
+test("one final the database refuses is logged; the other results still apply", { skip }, async () => {
+  const { rows: open } = await pool.query(
+    `select home_team_id, away_team_id from schedule
+      where season = 2026 and week = 13 and season_type = 'regular' and not completed
+        and home_team_id in (select id from teams) and away_team_id in (select id from teams)
+      order by id limit 2`
+  );
+  const names = new Map((await pool.query("select id, name from teams")).rows.map((r) => [r.id, r.name]));
+  const g = (row, id) => ({ id, season: 2026, week: 13, completed: true, homeTeam: names.get(row.home_team_id),
+    awayTeam: names.get(row.away_team_id), homePoints: 21, awayPoints: 14 });
+  // The database refuses game 1399's result (as it did with the duplicate CFBD id).
+  const refusing = {
+    query: (sql, params) =>
+      /apply_game_result/.test(sql) && params?.[3] === 1399
+        ? Promise.reject(new Error("duplicate key value violates unique constraint"))
+        : pool.query(sql, params),
+  };
+  const logs = [];
+  const r = await syncSeason({ pool: refusing, cfbd: { lines: async () => [], games: async () => [g(open[0], 1399), g(open[1], 1398)] },
+    season: 2026, log: (m) => logs.push(m), random: () => 0.5 });
+  assert.equal(r.gamesApplied, 1, "the other game still applied");
+  assert.equal(r.errors.length, 1);
+  assert.match(r.errors[0], /CFBD 1399/);
+  assert.ok(logs.some((m) => m.startsWith("error applying final:")));
+});

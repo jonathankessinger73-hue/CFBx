@@ -44,7 +44,7 @@ src/cfbd/                      CollegeFootballData client and team-name matching
 src/jobs/                      daily sync, weekly strength refresh, prestige rebuild (CLIs + logic)
 src/prestige/                  Program Prestige Score: scoring rules (score.js), fetch/apply (rebuild.js)
 src/moderation/                display-name filter and its (ROT13-encoded) blocklist
-.github/workflows/             CI and the scheduled CFBD sync
+.github/workflows/             CI, the manual CFBD sync, weekly strength refresh
 ```
 
 ## Setup
@@ -110,7 +110,8 @@ To host `web/` somewhere else (for example Vercel), set `SERVE_WEB=false` and
 that sets `window.CFBX_CONFIG = { apiUrl, supabaseUrl, supabaseAnonKey }`, and
 copy the Supabase bundle to `vendor/supabase.js`.
 
-For the scheduled job, create GitHub environments `staging` and later
+The CFBD sync runs inside the API server on its own schedule (see "Scheduled and
+seasonal jobs"). For manual runs and the weekly strength job, create GitHub environments `staging` and later
 `production`. Give each one the secrets `DATABASE_URL` and `CFBD_API_KEY`. The
 workflow uses `staging` until the repo variable `CFBX_JOB_ENVIRONMENT` is set to
 `production`. For a manual run with the "dry run" box checked, open
@@ -259,11 +260,19 @@ what they paid.
 
 | Job | When | Command | Workflow |
 |---|---|---|---|
-| Results + lines | daily, Saturday mornings (9–11am ET, for late line moves), plus game nights | `npm run job:daily` | `daily-sync.yml` |
+| Results + lines | daily 6am ET; Thu/Fri nights; Saturdays 9, 10, 11am, 5pm, 9pm and 1:30am; CFP rankings nights (Nov–Dec Tue/Wed); December Sundays | runs in the API server (`src/jobs/schedule.js`); by hand: `npm run job:daily` | `daily-sync.yml` (manual only) |
 | Strength refresh | weekly (Tue, Aug–Jan) | `npm run job:strength` | `weekly-strength.yml` |
 | Prestige rebuild | once a season, before the first game | `npm run job:prestige -- --season 2027` | `prestige-rebuild.yml` (manual) |
 
-All three share one concurrency group, so they never overlap. Every job has
+**Results + lines run on the server.** GitHub's cron ran hours late or skipped
+runs on busy Saturdays, so the API server now runs the sync itself whenever
+`CFBD_API_KEY` is set (`AUTO_SYNC=false` turns it off). A Postgres advisory lock
+means a manual run from Actions and the server's run never overlap. Each run is
+logged in `job_runs` (migration 020), and `GET /status` shows the last run and the
+last clean one. One game the database refuses is logged and skipped; the rest of
+the run carries on.
+
+The workflows share one concurrency group, so they never overlap. Every job has
 a dry-run or report-only mode. The workflows run against the `staging`
 environment until `CFBX_JOB_ENVIRONMENT` is set to `production`.
 
