@@ -285,7 +285,7 @@ After that they run by themselves:
 
 | Workflow | Schedule |
 |---|---|
-| CFBD sync | daily, plus Thursday/Friday/Saturday nights |
+| CFBD sync | runs on the Render server instead (Part 5), on game days and every morning; this workflow is the manual "run now" button |
 | Weekly strength refresh | Tuesdays, August–January |
 | Prestige rebuild | never automatically; run it by hand before each new season |
 
@@ -313,13 +313,17 @@ the error.
    | `AUTH_PROVIDERS` | `google`, once Part 7 is done |
    | `GOOGLE_CLIENT_ID` | the Google **Client ID** from Part 7 (public, not the secret) |
    | `CANONICAL_HOST` | your own domain, e.g. `cfbxchange.com`, once Part 6b is done |
-   | `CFBD_API_KEY` | your CollegeFootballData key (for live in-game prices) |
+   | `CFBD_API_KEY` | your CollegeFootballData key. With it, the server runs the CFBD sync on its own schedule and moves live prices |
+   | `AUTO_SYNC` | optional; `false` turns off the server's scheduled CFBD sync |
    | `LIVE_GAMES` | `true` to move prices during games (needs an always-on plan, not Free) |
    | `LIVE_POLL_SECONDS` | optional, default `180`; raise it if you get near your CFBD monthly call limit |
 
 4. In Supabase, go to **Authentication → URL Configuration**. Set **Site URL** to the
    Render address and add `https://<your-app>.onrender.com/**` to **Redirect URLs**.
    Keep the localhost entry.
+
+To check the sync, open `https://<your-site>/status`. It shows when results last
+updated and whether that run was clean.
 
 Free Render services sleep after 15 minutes with no visitors. The first visit after
 that takes 30–60 seconds. Every merge to `main` redeploys automatically.

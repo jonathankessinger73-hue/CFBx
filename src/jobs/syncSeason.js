@@ -86,13 +86,23 @@ export async function syncSeason({
     const home = resolve(cfbdGame.home);
     const away = resolve(cfbdGame.away);
     if (!home || !away) return null; // e.g. an FCS opponent: see fcsSide()
+    // A row already tied to another CFBD game is that game, never this one:
+    // a conference-title rematch two weeks after the regular-season meeting
+    // must not pick up the earlier game's line or result.
+    const free = (r) => !r.cfbd_game_id || r.cfbd_game_id === cfbdGame.id;
     const exact = byTeams.get(key(typeOf(cfbdGame), cfbdGame.week, home, away));
-    if (exact) return exact;
-    // Only a small shift in weeks: a title-game rematch is a different game.
+    if (exact && free(exact.row)) return exact;
+    // Only a small shift in weeks.
     const pair = (byPair.get(pairKey(typeOf(cfbdGame), home, away)) || []).filter(
-      (r) => Math.abs(r.week - cfbdGame.week) <= 2
+      (r) => Math.abs(r.week - cfbdGame.week) <= 2 && free(r)
     );
     return pair.length === 1 ? { row: pair[0], flipped: pair[0].home_team_id !== home } : null;
+  }
+  // Remember which CFBD game a row now belongs to (the database does too).
+  function claim(row, cfbdId) {
+    if (row.cfbd_game_id || !cfbdId) return;
+    row.cfbd_game_id = cfbdId;
+    byCfbdId.set(cfbdId, row);
   }
 
   // A game between a market team and an opponent outside FBS (FCS, D-II...).
@@ -122,6 +132,7 @@ export async function syncSeason({
     logosUpdated: 0,
     pollMoves: 0,
     recruitingMoves: 0,
+    errors: [],
   };
 
   // ---- 0. games, and any missing from the schedule ---------------------------
@@ -196,6 +207,7 @@ export async function syncSeason({
       }
       row.line ??= spread;
       row.line_priced ??= row.line;
+      claim(row, lg.id);
       continue;
     }
     // The line moved since prices last reflected it: both teams move.
@@ -258,6 +270,7 @@ export async function syncSeason({
   games.sort((a, b) => (typeOf(a) === typeOf(b) ? 0 : typeOf(a) === "postseason" ? 1 : -1) || a.week - b.week || a.id - b.id);
   for (const g of games) {
     if (g.homePoints === null || g.awayPoints === null) continue;
+    if (doneIds.has(g.id)) continue; // already applied (by this job or the live poller)
     const m = match(g);
     const fcs = !m && fcsSide(g);
     if (fcs) {
@@ -310,16 +323,26 @@ export async function syncSeason({
     );
 
     if (!dryRun) {
-      const { rows } = await pool.query("select apply_game_result($1, $2, $3, $4, $5, $6) as applied", [
-        row.id,
-        homeScore,
-        awayScore,
-        g.id,
-        JSON.stringify(teamPayload),
-        JSON.stringify(events),
-      ]);
-      if (!rows[0].applied) continue; // another run got there first
+      try {
+        const { rows } = await pool.query("select apply_game_result($1, $2, $3, $4, $5, $6) as applied", [
+          row.id,
+          homeScore,
+          awayScore,
+          g.id,
+          JSON.stringify(teamPayload),
+          JSON.stringify(events),
+        ]);
+        if (!rows[0].applied) continue; // another run got there first
+      } catch (err) {
+        // Log it and keep going: one game the database refuses must not hold
+        // back every other result (the run still reports it as an error).
+        const msg = `week ${row.week} ${row.away_team_id} @ ${row.home_team_id} (CFBD ${g.id}): ${err.message}`;
+        log(`error applying final: ${msg}`);
+        summary.errors.push(msg);
+        continue;
+      }
     }
+    doneIds.add(g.id);
     summary.gamesApplied++;
   }
 

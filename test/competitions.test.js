@@ -158,13 +158,17 @@ test("upcoming public competitions are listed automatically", { skip }, async ()
   assert.equal(week.ends_at - week.starts_at, 3 * 24 * 3600 * 1000);
   const etHour = (d) => Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", hourCycle: "h23" }).format(d));
   assert.equal(etHour(week.starts_at), 12);
+  const month = new Date(new Date().toLocaleString("en-US", { timeZone: "America/New_York" })).getMonth() + 1; // this month
+  // The season championship opens from Week 0, or mid-season until December (not after).
   const season = rows.find((r) => r.kind === "season");
-  assert.equal(season?.code, "season-2026");
-  assert.equal(season.min_trades, 10);
+  if (month === 12) assert.equal(season, undefined, "no new season championship in December");
+  else {
+    assert.equal(season?.code, "season-2026");
+    assert.equal(season.min_trades, 10);
+  }
   assert.equal(week.min_trades, 3);
   const monthly = rows.find((r) => r.kind === "month");
   if (monthly) assert.equal(monthly.min_trades, 5);
-  const month = new Date(new Date().toLocaleString("en-US", { timeZone: "America/New_York" })).getMonth() + 1; // this month
   if ([8, 9, 10, 11, 12].includes(month)) assert.ok(rows.some((r) => r.kind === "month"), "next month's monthly");
   // Running again doesn't duplicate.
   const count = rows.length;
